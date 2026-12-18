@@ -1,10 +1,14 @@
 
 import uuid
 import shutil
+import logging
 from pathlib import Path
 
 from fastapi import APIRouter, UploadFile, File, Form, HTTPException
 from app.database import get_connection
+
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/orders", tags=["Orders"])
 
@@ -12,6 +16,7 @@ UPLOAD_DIR = Path("app/uploads")
 UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 
 ALLOWED_EXTENSIONS = {".pdf", ".jpg", ".jpeg", ".png"}
+
 
 @router.post("/create")
 async def create_order(
@@ -96,6 +101,8 @@ async def create_order(
 
         connection.commit()
 
+        logger.info("Order submitted successfully: %s", order_id)
+
         return {
             "message": "Order submitted successfully",
             "order_id": order_id,
@@ -105,13 +112,18 @@ async def create_order(
     except HTTPException:
         if connection:
             connection.rollback()
+
         if saved_path and saved_path.exists():
             saved_path.unlink()
+
         raise
 
-    except Exception as error:
+    except Exception:
+        logger.exception("ORDER SUBMISSION ERROR")
+
         if connection:
             connection.rollback()
+
         if saved_path and saved_path.exists():
             saved_path.unlink()
 
@@ -123,6 +135,8 @@ async def create_order(
     finally:
         if cursor:
             cursor.close()
+
         if connection:
             connection.close()
+
         await document.close()
