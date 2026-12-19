@@ -2,24 +2,25 @@
 import React, { useEffect, useState } from "react";
 import "./Admin.css";
 
+const API_URL = "https://smart-xerox-system-s1td.onrender.com";
+
 function AdminDashboard({ token, onLogout }) {
   const [orders, setOrders] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [downloadingOrder, setDownloadingOrder] = useState(null);
 
+  // FETCH ALL ORDERS
   const fetchOrders = async () => {
     try {
       setLoading(true);
       setError("");
 
-      const response = await fetch(
-        "http://127.0.0.1:8001/admin/orders",
-        {
-          headers: {
-            Authorization: `Bearer ${token}`,
-          },
-        }
-      );
+      const response = await fetch(`${API_URL}/admin/orders`, {
+        headers: {
+          Authorization: `Bearer ${token}`,
+        },
+      });
 
       if (response.status === 401) {
         onLogout();
@@ -35,6 +36,7 @@ function AdminDashboard({ token, onLogout }) {
 
     } catch (err) {
       setError(err.message);
+
     } finally {
       setLoading(false);
     }
@@ -44,10 +46,11 @@ function AdminDashboard({ token, onLogout }) {
     fetchOrders();
   }, []);
 
+  // UPDATE ORDER STATUS
   const updateStatus = async (orderId, status) => {
     try {
       const response = await fetch(
-        `http://127.0.0.1:8001/admin/orders/${orderId}/status?new_status=${status}`,
+        `${API_URL}/admin/orders/${orderId}/status?new_status=${status}`,
         {
           method: "PUT",
           headers: {
@@ -57,6 +60,11 @@ function AdminDashboard({ token, onLogout }) {
       );
 
       const result = await response.json();
+
+      if (response.status === 401) {
+        onLogout();
+        return;
+      }
 
       if (!response.ok) {
         throw new Error(result.detail || "Status update failed");
@@ -69,33 +77,62 @@ function AdminDashboard({ token, onLogout }) {
     }
   };
 
-  const downloadDocument = async (orderId) => {
+  // DOWNLOAD CUSTOMER DOCUMENT
+  const downloadDocument = async (orderId, originalFilename) => {
     try {
+      setDownloadingOrder(orderId);
+
       const response = await fetch(
-        `http://127.0.0.1:8001/admin/orders/${orderId}/document`,
+        `${API_URL}/admin/orders/${orderId}/document`,
         {
+          method: "GET",
           headers: {
             Authorization: `Bearer ${token}`,
           },
         }
       );
 
+      if (response.status === 401) {
+        onLogout();
+        return;
+      }
+
       if (!response.ok) {
-        throw new Error("Document download failed");
+        let message = "Document download failed";
+
+        try {
+          const result = await response.json();
+          message = result.detail || message;
+        } catch {
+          // Keep the default error message
+        }
+
+        throw new Error(message);
       }
 
       const blob = await response.blob();
+
+      if (!blob.size) {
+        throw new Error("Downloaded document is empty");
+      }
+
       const url = window.URL.createObjectURL(blob);
       const link = document.createElement("a");
 
       link.href = url;
-      link.download = `Smart-Xerox-${orderId}`;
+      link.download = originalFilename || `Smart-Xerox-${orderId}`;
+
+      document.body.appendChild(link);
       link.click();
+      link.remove();
 
       window.URL.revokeObjectURL(url);
 
     } catch (err) {
       alert(err.message);
+
+    } finally {
+      setDownloadingOrder(null);
     }
   };
 
@@ -138,7 +175,9 @@ function AdminDashboard({ token, onLogout }) {
           </button>
         </div>
 
+        {/* ORDER STATISTICS */}
         <div className="stats-grid">
+
           <div className="stat-card">
             <p>Total Orders</p>
             <h2>{orders.length}</h2>
@@ -158,14 +197,19 @@ function AdminDashboard({ token, onLogout }) {
             <p>Rejected Orders</p>
             <h2>{rejected}</h2>
           </div>
+
         </div>
 
+        {/* CUSTOMER ORDERS */}
         <section className="orders-section">
+
           <h2>Customer Orders</h2>
 
           {loading && <p>Loading orders...</p>}
 
-          {error && <p className="admin-error">{error}</p>}
+          {error && (
+            <p className="admin-error">{error}</p>
+          )}
 
           {!loading && !error && orders.length === 0 && (
             <p>No customer orders found.</p>
@@ -173,7 +217,9 @@ function AdminDashboard({ token, onLogout }) {
 
           {!loading && orders.length > 0 && (
             <div className="orders-table-wrapper">
+
               <table className="orders-table">
+
                 <thead>
                   <tr>
                     <th>Order ID</th>
@@ -189,32 +235,52 @@ function AdminDashboard({ token, onLogout }) {
                 </thead>
 
                 <tbody>
+
                   {orders.map((order) => (
                     <tr key={order.order_id}>
+
                       <td>{order.order_id}</td>
+
                       <td>{order.customer_name}</td>
+
                       <td>{order.mobile}</td>
+
                       <td>{order.copies}</td>
+
                       <td>{order.color_mode}</td>
+
                       <td>{order.print_side}</td>
+
                       <td>
                         <button
                           className="download-button"
+                          disabled={downloadingOrder === order.order_id}
                           onClick={() =>
-                            downloadDocument(order.order_id)
+                            downloadDocument(
+                              order.order_id,
+                              order.original_filename
+                            )
                           }
                         >
-                          Download
+                          {downloadingOrder === order.order_id
+                            ? "Downloading..."
+                            : "Download"}
                         </button>
                       </td>
+
                       <td>
-                        <span className={`status ${order.status.toLowerCase()}`}>
+                        <span
+                          className={`status ${order.status.toLowerCase()}`}
+                        >
                           {order.status}
                         </span>
                       </td>
+
                       <td>
                         {order.status === "Pending" ? (
+
                           <div className="action-buttons">
+
                             <button
                               className="approve-button"
                               onClick={() =>
@@ -232,20 +298,28 @@ function AdminDashboard({ token, onLogout }) {
                             >
                               Reject
                             </button>
+
                           </div>
+
                         ) : (
                           <span>Completed</span>
                         )}
                       </td>
+
                     </tr>
                   ))}
+
                 </tbody>
+
               </table>
+
             </div>
           )}
+
         </section>
 
       </main>
+
     </div>
   );
 }
