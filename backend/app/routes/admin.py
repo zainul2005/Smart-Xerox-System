@@ -138,6 +138,7 @@ def get_all_orders(admin: str = Depends(get_current_admin)):
                 o.copies,
                 o.color_mode,
                 o.print_side,
+                o.estimated_price,
                 o.status,
                 o.created_at,
                 d.original_filename
@@ -222,11 +223,9 @@ def download_document(
     cursor = None
 
     try:
-        # 1. Connect to database
         connection = get_connection()
         cursor = connection.cursor(dictionary=True)
 
-        # 2. Find document details
         cursor.execute(
             """
             SELECT original_filename, stored_filename
@@ -244,7 +243,6 @@ def download_document(
                 detail="Document not found"
             )
 
-        # 3. Check Cloudinary configuration
         if not all([
             os.getenv("CLOUDINARY_CLOUD_NAME"),
             os.getenv("CLOUDINARY_API_KEY"),
@@ -272,7 +270,6 @@ def download_document(
                 detail="Unsupported document format"
             )
 
-        # 4. Generate a time-limited private download URL
         download_url = cloudinary.utils.private_download_url(
             public_id,
             file_format,
@@ -287,7 +284,6 @@ def download_document(
             )
         )
 
-        # 5. Retrieve the private file from Cloudinary
         with urlopen(download_url, timeout=30) as cloudinary_response:
             file_content = cloudinary_response.read()
             content_type = cloudinary_response.headers.get_content_type()
@@ -298,7 +294,6 @@ def download_document(
                 detail="Cloudinary returned an empty document"
             )
 
-        # 6. Return file directly to the admin browser
         safe_filename = Path(original_filename).name
 
         logger.info(

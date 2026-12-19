@@ -3,6 +3,10 @@ import os
 import uuid
 import logging
 from pathlib import Path
+from io import BytesIO
+
+import pymupdf
+from PIL import Image
 
 import cloudinary
 import cloudinary.uploader
@@ -19,7 +23,7 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/orders", tags=["Orders"])
 
 ALLOWED_EXTENSIONS = {".pdf", ".jpg", ".jpeg", ".png"}
-MAX_FILE_SIZE = 10 * 1024 * 1024  # 10 MB
+MAX_FILE_SIZE = 10 * 1024 * 1024
 
 
 def configure_cloudinary():
@@ -38,6 +42,223 @@ def configure_cloudinary():
     )
 
 
+# --------------------------------------------------
+# BLANK PAGE DETECTION
+# --------------------------------------------------
+
+def page_has_information(image):
+    grayscale = image.convert("L")
+    histogram = grayscale.histogram()
+
+    dark_pixels = sum(histogram[:246])
+
+    total_pixels = grayscale.width * grayscale.height
+
+    minimum_pixels = max(
+        30,
+        int(total_pixels * 0.0001)
+    )
+
+    return dark_pixels > minimum_pixels
+
+
+def analyze_document(file_content, extension):
+    information_pages = 0
+    blank_pages = 0
+    total_pages = 0
+
+    try:
+        if extension == ".pdf":
+
+            pdf = pymupdf.open(
+                stream=file_content,
+                filetype="pdf"
+            )
+
+            if pdf.is_encrypted:
+                pdf.close()
+                raise ValueError(
+                    "Password-protected PDFs are not supported"
+                )
+
+            total_pages = len(pdf)
+
+            if total_pages == 0:
+                pdf.close()
+                raise ValueError("PDF contains no pages")
+
+            for page in pdf:
+
+                pixmap = page.get_pixmap(
+                    matrix=pymupdf.Matrix(1.5, 1.5),
+                    colorspace=pymupdf.csGRAY,
+                    alpha=False
+                )
+
+                image = Image.frombytes(
+                    "L",
+                    (pixmap.width, pixmap.height),
+                    pixmap.samples
+                )
+
+                if page_has_information(image):
+                    information_pages += 1
+                else:
+                    blank_pages += 1
+
+            pdf.close()
+
+        else:
+            image = Image.open(BytesIO(file_content))
+            image.verify()
+
+            image = Image.open(BytesIO(file_content))
+
+            total_pages = 1
+
+            if page_has_information(image):
+                information_pages = 1
+            else:
+                blank_pages = 1
+
+        return {
+            "total_pages": total_pages,
+            "information_pages": information_pages,
+            "blank_pages": blank_pages
+        }
+
+    except Exception as error:
+        logger.exception("DOCUMENT ANALYSIS ERROR")
+        raise ValueError(
+            f"Unable to analyse document: {error}"
+        )
+
+
+# --------------------------------------------------
+# PRICE CALCULATION
+# --------------------------------------------------
+
+def calculate_printing_price(
+    information_pages,
+    copies,
+    color_mode,
+    print_side
+):
+    if information_pages <= 0:
+        raise ValueError(
+            "Document contains no printable information"
+        )
+
+    if copies < 1 or copies > 500:
+        raise ValueError(
+            "Copies must be between 1 and 500"
+        )
+
+    if color_mode not in {"Black & White", "Colour"}:
+        raise ValueError("Invalid color mode")
+
+    if print_side not in {"Single Side", "Double Side"}:
+        raise ValueError("Invalid print side")
+
+    # Single-side printing
+    if print_side == "Single Side":
+
+        if color_mode == "Black & White":
+
+            if information_pages <= 4:
+                price_per_copy = 10
+            else:
+                price_per_copy = information_pages * 2
+
+            # Minimum B&W charge per copy
+            price_per_copy = max(10, price_per_copy)
+
+        else:
+
+            if information_pages == 1:
+                price_per_copy = 10
+            elif information_pages == 2:
+                price_per_copy = 15
+            elif information_pages in {3, 4}:
+                price_per_copy = 20
+            else:
+                price_per_copy = information_pages * 5
+
+    # Front-and-back printing
+    else:
+
+        sheets = (information_pages + 1) // 2
+
+        if color_mode == "Black & White":
+            price_per_copy = sheets * 3
+            price_per_copy = max(10, price_per_copy)
+
+        else:
+            price_per_copy = sheets * 10
+
+    total_price = price_per_copy * copies
+
+    return round(total_price, 2)
+
+
+# --------------------------------------------------
+# DOCUMENT ANALYSIS ENDPOINT
+# --------------------------------------------------
+
+@router.post("/analyze")
+async def analyze_uploaded_document(
+    document: UploadFile = File(...)
+):
+    try:
+        extension = Path(
+            document.filename or ""
+        ).suffix.lower()
+
+        if extension not in ALLOWED_EXTENSIONS:
+            raise HTTPException(
+                status_code=400,
+                detail="Only PDF, JPG and PNG files are allowed"
+            )
+
+        file_content = await document.read()
+
+        if not file_content:
+            raise HTTPException(
+                status_code=400,
+                detail="Uploaded document is empty"
+            )
+
+        if len(file_content) > MAX_FILE_SIZE:
+            raise HTTPException(
+                status_code=400,
+                detail="Maximum document size is 10 MB"
+            )
+
+        try:
+            result = analyze_document(
+                file_content,
+                extension
+            )
+        except ValueError as error:
+            raise HTTPException(
+                status_code=400,
+                detail=str(error)
+            )
+
+        return {
+            "message": "Document analysed successfully",
+            "filename": document.filename,
+            **result
+        }
+
+    finally:
+        await document.close()
+
+
+# --------------------------------------------------
+# CREATE ORDER ENDPOINT
+# --------------------------------------------------
+
 @router.post("/create")
 async def create_order(
     customer_name: str = Form(...),
@@ -52,7 +273,9 @@ async def create_order(
     uploaded_public_id = None
 
     try:
-        extension = Path(document.filename or "").suffix.lower()
+        extension = Path(
+            document.filename or ""
+        ).suffix.lower()
 
         if extension not in ALLOWED_EXTENSIONS:
             raise HTTPException(
@@ -78,7 +301,19 @@ async def create_order(
                 detail="Invalid print side"
             )
 
-        # Read and validate document
+        if not customer_name.strip():
+            raise HTTPException(
+                status_code=400,
+                detail="Customer name is required"
+            )
+
+        if not mobile.isdigit() or len(mobile) != 10:
+            raise HTTPException(
+                status_code=400,
+                detail="Enter a valid 10-digit mobile number"
+            )
+
+        # Read document
         file_content = await document.read()
 
         if not file_content:
@@ -93,6 +328,31 @@ async def create_order(
                 detail="Maximum document size is 10 MB"
             )
 
+        # Analyse document again on backend
+        try:
+            analysis = analyze_document(
+                file_content,
+                extension
+            )
+
+            information_pages = analysis[
+                "information_pages"
+            ]
+
+            # Backend independently calculates price
+            estimated_price = calculate_printing_price(
+                information_pages,
+                copies,
+                color_mode,
+                print_side
+            )
+
+        except ValueError as error:
+            raise HTTPException(
+                status_code=400,
+                detail=str(error)
+            )
+
         # Configure Cloudinary
         configure_cloudinary()
 
@@ -103,7 +363,7 @@ async def create_order(
             f"smart-xerox-documents/{order_id}{extension}"
         )
 
-        # Upload private document to Cloudinary
+        # Upload private document
         upload_result = cloudinary.uploader.upload(
             file_content,
             resource_type="raw",
@@ -120,13 +380,11 @@ async def create_order(
             )
 
         logger.warning(
-            "CLOUDINARY UPLOAD VERIFIED | public_id=%s | asset_id=%s | resource_type=%s | type=%s | asset_folder=%s",
+            "CLOUDINARY UPLOAD VERIFIED | public_id=%s | asset_id=%s",
             upload_result.get("public_id"),
-            upload_result.get("asset_id"),
-            upload_result.get("resource_type"),
-            upload_result.get("type"),
-            upload_result.get("asset_folder")
+            upload_result.get("asset_id")
         )
+
         # Save order in TiDB
         connection = get_connection()
         cursor = connection.cursor()
@@ -141,17 +399,19 @@ async def create_order(
                 copies,
                 color_mode,
                 print_side,
+                estimated_price,
                 status
             )
-            VALUES (%s, %s, %s, %s, %s, %s, 'Pending')
+            VALUES (%s, %s, %s, %s, %s, %s, %s, 'Pending')
             """,
             (
                 order_id,
-                customer_name,
+                customer_name.strip(),
                 mobile,
                 copies,
                 color_mode,
-                print_side
+                print_side,
+                estimated_price
             )
         )
 
@@ -174,12 +434,23 @@ async def create_order(
 
         connection.commit()
 
-        logger.info("Order submitted successfully: %s", order_id)
+        logger.info(
+            "ORDER CREATED | order_id=%s | information_pages=%s | blank_pages=%s | price=%s",
+            order_id,
+            information_pages,
+            analysis["blank_pages"],
+            estimated_price
+        )
 
         return {
             "message": "Order submitted successfully",
             "order_id": order_id,
-            "status": "Pending"
+            "status": "Pending",
+            "total_pages": analysis["total_pages"],
+            "information_pages": information_pages,
+            "blank_pages": analysis["blank_pages"],
+            "copies": copies,
+            "estimated_price": estimated_price
         }
 
     except HTTPException:
@@ -201,7 +472,9 @@ async def create_order(
                     type="private"
                 )
             except Exception:
-                logger.exception("CLOUDINARY CLEANUP ERROR")
+                logger.exception(
+                    "CLOUDINARY CLEANUP ERROR"
+                )
 
         raise HTTPException(
             status_code=500,
