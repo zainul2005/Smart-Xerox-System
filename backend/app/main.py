@@ -5,6 +5,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.database import get_connection
 from app.routes.orders import router as orders_router
 from app.routes.admin import router as admin_router
+
 app = FastAPI(
     title="Smart Xerox API",
     description="Online Xerox Order Management System",
@@ -15,6 +16,7 @@ app = FastAPI(
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[
+        "https://smart-xerox-system1.vercel.app",
         "http://localhost:8081",
         "http://127.0.0.1:8081",
         "http://localhost:8080",
@@ -25,8 +27,10 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+# Register API routes
 app.include_router(orders_router)
 app.include_router(admin_router)
+
 
 @app.get("/")
 def home():
