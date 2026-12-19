@@ -38,7 +38,7 @@ function MainApp() {
 
   return <App />;
 }
-
+console.log("SMART XEROX MAIN.JSX EXECUTED");
 createRoot(document.getElementById("root")).render(
   <React.StrictMode>
     <MainApp />

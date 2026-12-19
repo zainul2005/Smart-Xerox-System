@@ -104,7 +104,7 @@ function AdminDashboard({ token, onLogout }) {
           const result = await response.json();
           message = result.detail || message;
         } catch {
-          // Keep the default error message
+          // Keep default error message
         }
 
         throw new Error(message);
@@ -147,6 +147,14 @@ function AdminDashboard({ token, onLogout }) {
   const rejected = orders.filter(
     (order) => order.status === "Rejected"
   ).length;
+
+  // TOTAL APPROVED ORDER VALUE
+  const totalApprovedAmount = orders
+    .filter((order) => order.status === "Approved")
+    .reduce(
+      (total, order) => total + Number(order.estimated_price || 0),
+      0
+    );
 
   return (
     <div className="dashboard-page">
@@ -198,6 +206,11 @@ function AdminDashboard({ token, onLogout }) {
             <h2>{rejected}</h2>
           </div>
 
+          <div className="stat-card">
+            <p>Approved Order Value</p>
+            <h2>₹{totalApprovedAmount.toFixed(2)}</h2>
+          </div>
+
         </div>
 
         {/* CUSTOMER ORDERS */}
@@ -228,6 +241,7 @@ function AdminDashboard({ token, onLogout }) {
                     <th>Copies</th>
                     <th>Colour</th>
                     <th>Print Side</th>
+                    <th>Estimated Price</th>
                     <th>Document</th>
                     <th>Status</th>
                     <th>Actions</th>
@@ -250,6 +264,12 @@ function AdminDashboard({ token, onLogout }) {
                       <td>{order.color_mode}</td>
 
                       <td>{order.print_side}</td>
+
+                      <td>
+                        <strong>
+                          ₹{Number(order.estimated_price || 0).toFixed(2)}
+                        </strong>
+                      </td>
 
                       <td>
                         <button

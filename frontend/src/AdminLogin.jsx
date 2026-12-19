@@ -20,7 +20,7 @@ function AdminLogin({ onLogin }) {
       data.append("password", password);
 
       const response = await fetch(
-        "http://127.0.0.1:8001/admin/login",
+        "https://smart-xerox-system-s1td.onrender.com/admin/login",
         {
           method: "POST",
           headers: {
