@@ -2,6 +2,7 @@
 import os
 import uuid
 import logging
+import pymupdf
 from pathlib import Path
 from io import BytesIO
 
@@ -489,3 +490,69 @@ async def create_order(
             connection.close()
 
         await document.close()
+
+# --------------------------------------------------
+# CUSTOMER ORDER TRACKING ENDPOINT
+# --------------------------------------------------
+
+@router.get("/track/{order_id}")
+async def track_order(order_id: str):
+
+    connection = None
+    cursor = None
+
+    try:
+        connection = get_connection()
+        cursor = connection.cursor()
+
+        cursor.execute(
+            """
+            SELECT
+                order_id,
+                status,
+                estimated_price,
+                copies,
+                color_mode,
+                print_side,
+                created_at
+            FROM orders
+            WHERE order_id = %s
+            """,
+            (order_id.strip().upper(),)
+        )
+
+        order = cursor.fetchone()
+
+        if not order:
+            raise HTTPException(
+                status_code=404,
+                detail="Order not found. Please check your Order ID."
+            )
+
+        return {
+            "order_id": order[0],
+            "status": order[1],
+            "estimated_price": float(order[2] or 0),
+            "copies": order[3],
+            "color_mode": order[4],
+            "print_side": order[5],
+            "created_at": str(order[6]) if order[6] else None
+        }
+
+    except HTTPException:
+        raise
+
+    except Exception:
+        logger.exception("ORDER TRACKING ERROR")
+
+        raise HTTPException(
+            status_code=500,
+            detail="Unable to retrieve order details"
+        )
+
+    finally:
+        if cursor:
+            cursor.close()
+
+        if connection:
+            connection.close()
