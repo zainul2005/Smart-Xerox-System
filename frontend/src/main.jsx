@@ -13,7 +13,8 @@ function MainApp() {
     localStorage.getItem("admin_token")
   );
 
-  const isAdminPage = window.location.pathname === "/admin";
+  const isAdminPage =
+    window.location.pathname.replace(/\/+$/, "") === "/admin";
 
   const handleLogin = (newToken) => {
     localStorage.setItem("admin_token", newToken);
@@ -38,7 +39,6 @@ function MainApp() {
 
   return <App />;
 }
-console.log("SMART XEROX MAIN.JSX EXECUTED");
 createRoot(document.getElementById("root")).render(
   <React.StrictMode>
     <MainApp />
